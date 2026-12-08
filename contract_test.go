@@ -102,6 +102,7 @@ func TestOnlySupportedPublicPathsAreExposed(t *testing.T) {
 		"/v1/organizations/{organizationId}/webhooks/endpoints/{endpointId}/test",
 		"/v1/sessions",
 		"/v1/sessions/{sessionId}",
+		"/v1/sessions/{sessionId}/evaluate",
 	}
 	if len(paths) != len(expected) {
 		t.Fatalf("unexpected path count %d", len(paths))
@@ -117,6 +118,8 @@ func TestExpectedSuccessFixturesExist(t *testing.T) {
 	paths := []string{
 		"spec/fixtures/api/sessions/list.json",
 		"spec/fixtures/api/sessions/detail.json",
+		"spec/fixtures/api/sessions/evaluate-ready.json",
+		"spec/fixtures/api/sessions/evaluate-pending.json",
 		"spec/fixtures/api/fingerprints/list.json",
 		"spec/fixtures/api/fingerprints/detail.json",
 		"spec/fixtures/api/organizations/organization.json",
@@ -295,6 +298,7 @@ func TestPublicOperationsHaveStableIDsAndTags(t *testing.T) {
 
 	assertOperation("/v1/sessions", "get", "listSessions", "Sessions")
 	assertOperation("/v1/sessions/{sessionId}", "patch", "updateSession", "Sessions")
+	assertOperation("/v1/sessions/{sessionId}/evaluate", "post", "evaluateSession", "Sessions")
 	assertOperation("/v1/fingerprints/{visitorId}", "get", "getVisitorFingerprint", "Visitor fingerprints")
 	assertOperation("/v1/organizations/{organizationId}", "patch", "updateOrganization", "Organizations")
 	assertOperation("/v1/organizations/{organizationId}/api-keys/{keyId}", "patch", "updateOrganizationApiKey", "API Keys")

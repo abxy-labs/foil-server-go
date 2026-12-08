@@ -69,7 +69,7 @@ type Decision struct {
 	EvaluatedAt          string        `json:"evaluated_at"`
 }
 
-type SessionDecision struct {
+type SessionDetailDecision struct {
 	EventID          string  `json:"event_id"`
 	AutomationStatus string  `json:"automation_status"`
 	RiskScore        int     `json:"risk_score"`
@@ -603,7 +603,7 @@ type SessionDetail struct {
 	ClientUserID           *string                          `json:"client_user_id,omitempty"`
 	ClientApplicationID    *string                          `json:"client_application_id,omitempty"`
 	ClientSessionID        *string                          `json:"client_session_id,omitempty"`
-	Decision               SessionDecision                  `json:"decision"`
+	Decision               SessionDetailDecision            `json:"decision"`
 	Highlights             []SessionHighlight               `json:"highlights"`
 	Attribution            *SessionAttribution              `json:"attribution,omitempty"`
 	WebBotAuth             *SessionWebBotAuth               `json:"web_bot_auth,omitempty"`
@@ -617,13 +617,147 @@ type SessionDetail struct {
 	InstallID              *string                          `json:"install_id,omitempty"`
 	VisitorFingerprint     *SessionDetailVisitorFingerprint `json:"visitor_fingerprint,omitempty"`
 	ConnectionFingerprint  SessionConnectionFingerprint     `json:"connection_fingerprint"`
-	PreviousDecisions      []SessionDecision                `json:"previous_decisions"`
+	PreviousDecisions      []SessionDetailDecision          `json:"previous_decisions"`
 	Request                SessionDetailRequest             `json:"request"`
 	Browser                SessionBrowser                   `json:"browser"`
 	Device                 SessionDevice                    `json:"device"`
 	AnalysisCoverage       SessionAnalysisCoverage          `json:"analysis_coverage"`
 	SignalsFired           []SessionSignalFired             `json:"signals_fired"`
 	ClientTelemetry        SessionClientTelemetry           `json:"client_telemetry"`
+}
+
+type AutomationScore struct {
+	// Verdict is "bot", "human" or "inconclusive".
+	Verdict string `json:"verdict"`
+	// Score is how strongly the evidence points to automation, from 0 to 100.
+	Score int `json:"score"`
+}
+
+type AnomalyLevel string
+
+const (
+	AnomalyLevelClean    AnomalyLevel = "clean"
+	AnomalyLevelNotice   AnomalyLevel = "notice"
+	AnomalyLevelElevated AnomalyLevel = "elevated"
+	AnomalyLevelHighRisk AnomalyLevel = "high_risk"
+)
+
+type AnomalyReason struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+type AnomalySide struct {
+	Level AnomalyLevel `json:"level"`
+	Score int          `json:"score"`
+	// Reasons is empty (nil) when the API omits it or the level is clean.
+	Reasons []AnomalyReason `json:"reasons,omitempty"`
+}
+
+type AnomalyScore struct {
+	Level   AnomalyLevel `json:"level"`
+	Score   int          `json:"score"`
+	Device  AnomalySide  `json:"device"`
+	Network AnomalySide  `json:"network"`
+}
+
+// SessionDecision is the automation and anomaly decision on a Session.
+type SessionDecision struct {
+	EventID string `json:"event_id"`
+	// Phase is "snapshot", "behavioral" or nil.
+	Phase         *string         `json:"phase,omitempty"`
+	IsProvisional bool            `json:"is_provisional"`
+	Automation    AutomationScore `json:"automation"`
+	Anomaly       AnomalyScore    `json:"anomaly"`
+	EvaluatedAt   string          `json:"evaluated_at"`
+}
+
+type DeviceClusterMatchedBy string
+
+const (
+	DeviceClusterMatchedByVisitorMembership DeviceClusterMatchedBy = "visitor_membership"
+	DeviceClusterMatchedByFingerprint       DeviceClusterMatchedBy = "fingerprint"
+	DeviceClusterMatchedByNew               DeviceClusterMatchedBy = "new"
+)
+
+type DeviceCluster struct {
+	Object     string                  `json:"object"`
+	ID         string                  `json:"id"`
+	Confidence int                     `json:"confidence"`
+	MatchedBy  *DeviceClusterMatchedBy `json:"matched_by,omitempty"`
+}
+
+type SessionEmbedFrameType string
+
+const (
+	SessionEmbedFrameTypeTop          SessionEmbedFrameType = "top"
+	SessionEmbedFrameTypeIframe       SessionEmbedFrameType = "iframe"
+	SessionEmbedFrameTypeNestedIframe SessionEmbedFrameType = "nested-iframe"
+)
+
+type SessionEmbedHostEnv string
+
+const (
+	SessionEmbedHostEnvBrowser        SessionEmbedHostEnv = "browser"
+	SessionEmbedHostEnvAndroidWebView SessionEmbedHostEnv = "android-webview"
+	SessionEmbedHostEnvIOSWebView     SessionEmbedHostEnv = "ios-webview"
+	SessionEmbedHostEnvElectron       SessionEmbedHostEnv = "electron"
+	SessionEmbedHostEnvTauri          SessionEmbedHostEnv = "tauri"
+	SessionEmbedHostEnvPWA            SessionEmbedHostEnv = "pwa"
+	SessionEmbedHostEnvInAppBrowser   SessionEmbedHostEnv = "in-app-browser"
+	SessionEmbedHostEnvExtension      SessionEmbedHostEnv = "extension"
+	SessionEmbedHostEnvUnknown        SessionEmbedHostEnv = "unknown"
+)
+
+type SessionEmbed struct {
+	FrameDepth             int                   `json:"frame_depth"`
+	FrameType              SessionEmbedFrameType `json:"frame_type"`
+	CrossOriginParent      bool                  `json:"cross_origin_parent"`
+	SandboxFlags           *string               `json:"sandbox_flags,omitempty"`
+	FrameElementAccessible bool                  `json:"frame_element_accessible"`
+	HostEnv                SessionEmbedHostEnv   `json:"host_env"`
+	HostAppHint            *string               `json:"host_app_hint,omitempty"`
+	AncestorOrigin         *string               `json:"ancestor_origin,omitempty"`
+}
+
+// Session is a Foil session with its automation and anomaly decision. Fields
+// that need a decision are nil, or empty slices, until the session has one.
+type Session struct {
+	SessionID             string                           `json:"session_id"`
+	CreatedAt             *string                          `json:"created_at,omitempty"`
+	ClientUserID          *string                          `json:"client_user_id,omitempty"`
+	ClientApplicationID   *string                          `json:"client_application_id,omitempty"`
+	ClientSessionID       *string                          `json:"client_session_id,omitempty"`
+	VisitorFingerprint    *SessionDetailVisitorFingerprint `json:"visitor_fingerprint,omitempty"`
+	DeviceCluster         *DeviceCluster                   `json:"device_cluster,omitempty"`
+	Decision              *SessionDecision                 `json:"decision,omitempty"`
+	Attribution           *SessionAttribution              `json:"attribution,omitempty"`
+	WebBotAuth            *SessionWebBotAuth               `json:"web_bot_auth,omitempty"`
+	Highlights            []SessionHighlight               `json:"highlights"`
+	RuntimeIntegrity      *SessionRuntimeIntegrity         `json:"runtime_integrity,omitempty"`
+	Network               *SessionNetwork                  `json:"network,omitempty"`
+	ConnectionFingerprint *SessionConnectionFingerprint    `json:"connection_fingerprint,omitempty"`
+	Request               *SessionDetailRequest            `json:"request,omitempty"`
+	Browser               *SessionBrowser                  `json:"browser,omitempty"`
+	Device                *SessionDevice                   `json:"device,omitempty"`
+	Embed                 *SessionEmbed                    `json:"embed,omitempty"`
+	SignalsFired          []SessionSignalFired             `json:"signals_fired"`
+}
+
+type SessionEvaluationStatus string
+
+const (
+	// SessionEvaluationStatusReady means the result you waited for is in the response.
+	SessionEvaluationStatusReady SessionEvaluationStatus = "ready"
+	// SessionEvaluationStatusPending means the wait ended first. Call Evaluate again to keep waiting.
+	SessionEvaluationStatusPending SessionEvaluationStatus = "pending"
+)
+
+// SessionEvaluation is the Session returned by Sessions.Evaluate, with Status
+// saying whether the result is ready.
+type SessionEvaluation struct {
+	Session
+	Status SessionEvaluationStatus `json:"status"`
 }
 
 type VisitorFingerprintLifecycle struct {
@@ -767,6 +901,29 @@ type SessionListParams struct {
 	ClientUserID        string
 	ClientApplicationID string
 	ClientSessionID     string
+}
+
+type SessionEvaluateWaitFor string
+
+const (
+	SessionEvaluateWaitForFingerprint SessionEvaluateWaitFor = "fingerprint"
+	SessionEvaluateWaitForVerdict     SessionEvaluateWaitFor = "verdict"
+)
+
+// SessionEvaluateParams configures Sessions.Evaluate. Zero values are not sent:
+// an empty WaitFor or client identifier and a nil TimeoutMS use the server's
+// behavior. Client identifiers are set-only here; use the Sessions.Clear*
+// methods to clear them.
+type SessionEvaluateParams struct {
+	// WaitFor is SessionEvaluateWaitForVerdict (the server default) or
+	// SessionEvaluateWaitForFingerprint.
+	WaitFor SessionEvaluateWaitFor `json:"wait_for,omitempty"`
+	// TimeoutMS is how long the server waits, from 0 to 15000 milliseconds.
+	// The server default is 5000. It is a pointer so that 0 can be sent.
+	TimeoutMS           *int   `json:"timeout_ms,omitempty"`
+	ClientUserID        string `json:"client_user_id,omitempty"`
+	ClientApplicationID string `json:"client_application_id,omitempty"`
+	ClientSessionID     string `json:"client_session_id,omitempty"`
 }
 
 type FingerprintListParams struct {

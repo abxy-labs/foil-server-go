@@ -88,6 +88,31 @@ func main() {
 }
 ```
 
+### Evaluate a session
+
+Call `Sessions.Evaluate` from your server after the page or app sends you the Foil session ID. The API waits up to `TimeoutMS` milliseconds (default 5000, at most 15000) for the decision. Set `WaitFor` to `foil.SessionEvaluateWaitForFingerprint` to return as soon as the visitor fingerprint is known instead of waiting for the verdict. Client identifiers you pass are saved before the wait starts.
+
+```go
+timeoutMS := 5000
+evaluation, err := client.Sessions.Evaluate(context.Background(), "sid_0123456789abcdefghjkmnpqrs", foil.SessionEvaluateParams{
+  WaitFor:      foil.SessionEvaluateWaitForVerdict,
+  TimeoutMS:    &timeoutMS,
+  ClientUserID: "user_123",
+})
+if err != nil {
+  log.Fatal(err)
+}
+
+if evaluation.Status == foil.SessionEvaluationStatusPending {
+  // The wait ended before the decision was ready. Call Evaluate again to keep waiting.
+  return
+}
+
+log.Println(evaluation.Decision.Automation.Verdict, evaluation.Decision.Anomaly.Level)
+```
+
+When `Status` is `"pending"`, `Decision` and the other fields that need a decision are `nil`. The library extends the HTTP timeout for this call to at least `TimeoutMS` plus 5 seconds, so a shorter `WithTimeout` does not end the request before the API answers. `Evaluate` does not retry. A `429` or `503` returns a `*foil.APIError` with that `Status`.
+
 ### Sealed token verification
 
 ```go

@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -474,5 +476,315 @@ func TestAPIErrorsAreParsed(t *testing.T) {
 				t.Fatalf("unexpected api error %#v", apiErr)
 			}
 		})
+	}
+}
+
+func readFixtureBytes(t *testing.T, relativePath string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("spec", "fixtures", filepath.FromSlash(relativePath)))
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", relativePath, err)
+	}
+	return body
+}
+
+func TestSessionsEvaluateSendsOnlyGivenKeys(t *testing.T) {
+	ready := readFixtureBytes(t, "api/sessions/evaluate-ready.json")
+	type capturedRequest struct {
+		method      string
+		requestURI  string
+		auth        string
+		contentType string
+		body        map[string]any
+	}
+	var captured []capturedRequest
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode evaluate body: %v", err)
+		}
+		captured = append(captured, capturedRequest{
+			method:      request.Method,
+			requestURI:  request.RequestURI,
+			auth:        request.Header.Get("Authorization"),
+			contentType: request.Header.Get("Content-Type"),
+			body:        body,
+		})
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write(ready)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(WithSecretKey("sk_live_test"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	ctx := context.Background()
+	if _, err := client.Sessions.Evaluate(ctx, "sid_0123456789abcdefghjkmnpqrs", SessionEvaluateParams{}); err != nil {
+		t.Fatalf("evaluate with no params: %v", err)
+	}
+	if _, err := client.Sessions.Evaluate(ctx, "sid_0123456789abcdefghjkmnpqrs", SessionEvaluateParams{
+		WaitFor:             SessionEvaluateWaitForFingerprint,
+		TimeoutMS:           ptr(1500),
+		ClientUserID:        "user_123",
+		ClientApplicationID: "app_123",
+		ClientSessionID:     "sess_123",
+	}); err != nil {
+		t.Fatalf("evaluate with all params: %v", err)
+	}
+	if _, err := client.Sessions.Evaluate(ctx, "sid_0123456789abcdefghjkmnpqrs", SessionEvaluateParams{
+		TimeoutMS:    ptr(0),
+		ClientUserID: "user_123",
+	}); err != nil {
+		t.Fatalf("evaluate with timeout 0: %v", err)
+	}
+	if _, err := client.Sessions.Evaluate(ctx, "sid/needs escaping", SessionEvaluateParams{}); err != nil {
+		t.Fatalf("evaluate with escaped id: %v", err)
+	}
+
+	if len(captured) != 4 {
+		t.Fatalf("expected 4 evaluate requests, got %d", len(captured))
+	}
+	for _, request := range captured {
+		if request.method != http.MethodPost {
+			t.Fatalf("unexpected method %s", request.method)
+		}
+		if request.auth != "Bearer sk_live_test" {
+			t.Fatalf("unexpected auth header %q", request.auth)
+		}
+		if request.contentType != "application/json" {
+			t.Fatalf("unexpected content type %q", request.contentType)
+		}
+	}
+	for index, want := range []string{
+		"/v1/sessions/sid_0123456789abcdefghjkmnpqrs/evaluate",
+		"/v1/sessions/sid_0123456789abcdefghjkmnpqrs/evaluate",
+		"/v1/sessions/sid_0123456789abcdefghjkmnpqrs/evaluate",
+		"/v1/sessions/sid%2Fneeds%20escaping/evaluate",
+	} {
+		if captured[index].requestURI != want {
+			t.Fatalf("request %d path = %s, want %s", index, captured[index].requestURI, want)
+		}
+	}
+	wantBodies := []map[string]any{
+		{},
+		{
+			"wait_for":              "fingerprint",
+			"timeout_ms":            float64(1500),
+			"client_user_id":        "user_123",
+			"client_application_id": "app_123",
+			"client_session_id":     "sess_123",
+		},
+		{"timeout_ms": float64(0), "client_user_id": "user_123"},
+		{},
+	}
+	for index, want := range wantBodies {
+		if !reflect.DeepEqual(captured[index].body, want) {
+			t.Fatalf("request %d body = %#v, want %#v", index, captured[index].body, want)
+		}
+	}
+}
+
+func TestSessionsEvaluateParsesReadyAndPendingFixtures(t *testing.T) {
+	fixtures := map[string][]byte{
+		"ready":   readFixtureBytes(t, "api/sessions/evaluate-ready.json"),
+		"pending": readFixtureBytes(t, "api/sessions/evaluate-pending.json"),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write(fixtures[strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/v1/sessions/"), "/evaluate")])
+	}))
+	defer server.Close()
+
+	client, err := NewClient(WithSecretKey("sk_live_test"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	ready, err := client.Sessions.Evaluate(context.Background(), "ready", SessionEvaluateParams{})
+	if err != nil {
+		t.Fatalf("evaluate ready: %v", err)
+	}
+	if ready.Status != SessionEvaluationStatusReady || ready.SessionID != "sid_0123456789abcdefghjkmnpqrs" {
+		t.Fatalf("unexpected ready evaluation %#v", ready)
+	}
+	if ready.ClientUserID == nil || *ready.ClientUserID != "user_123" ||
+		ready.ClientApplicationID == nil || *ready.ClientApplicationID != "app_123" ||
+		ready.ClientSessionID == nil || *ready.ClientSessionID != "sess_123" {
+		t.Fatalf("unexpected client identifiers %#v", ready.Session)
+	}
+	decision := ready.Decision
+	if decision == nil {
+		t.Fatal("expected a decision on the ready evaluation")
+	}
+	if decision.EventID != "evt_23456789abcdefghjkmnpqrstv" || decision.Phase == nil || *decision.Phase != "behavioral" ||
+		decision.IsProvisional || decision.EvaluatedAt != "2026-03-24T20:00:05.000Z" {
+		t.Fatalf("unexpected decision %#v", decision)
+	}
+	if decision.Automation.Verdict != "bot" || decision.Automation.Score != 94 {
+		t.Fatalf("unexpected automation score %#v", decision.Automation)
+	}
+	anomaly := decision.Anomaly
+	if anomaly.Level != AnomalyLevelElevated || anomaly.Score != 71 ||
+		anomaly.Device.Level != AnomalyLevelElevated || len(anomaly.Device.Reasons) != 1 ||
+		anomaly.Device.Reasons[0] != (AnomalyReason{Key: "tampering", Label: "Browser or app surfaces were modified"}) ||
+		anomaly.Network.Level != AnomalyLevelClean || anomaly.Network.Score != 4 || len(anomaly.Network.Reasons) != 0 {
+		t.Fatalf("unexpected anomaly score %#v", anomaly)
+	}
+	if cluster := ready.DeviceCluster; cluster == nil || cluster.Object != "device_cluster" ||
+		cluster.ID != "dcl_7cyvmdfjs3rzznf8m65v3bv51m" || cluster.Confidence != 88 ||
+		cluster.MatchedBy == nil || *cluster.MatchedBy != DeviceClusterMatchedByFingerprint {
+		t.Fatalf("unexpected device cluster %#v", ready.DeviceCluster)
+	}
+	if visitor := ready.VisitorFingerprint; visitor == nil || visitor.ID != "vid_456789abcdefghjkmnpqrstvwx" ||
+		visitor.Resolution.Method == nil || *visitor.Resolution.Method != VisitorResolutionMethodContinuity {
+		t.Fatalf("unexpected visitor fingerprint %#v", ready.VisitorFingerprint)
+	}
+	if ready.Attribution == nil || len(ready.Attribution.Labels) == 0 || ready.WebBotAuth == nil ||
+		ready.WebBotAuth.Status == nil || *ready.WebBotAuth.Status != WebBotAuthStatusVerified {
+		t.Fatalf("unexpected attribution or web bot auth %#v %#v", ready.Attribution, ready.WebBotAuth)
+	}
+	if len(ready.Highlights) == 0 || ready.Highlights[0].Key != "browser_automation" {
+		t.Fatalf("unexpected highlights %#v", ready.Highlights)
+	}
+	if ready.RuntimeIntegrity == nil || ready.RuntimeIntegrity.Tampering != "high_risk" {
+		t.Fatalf("unexpected runtime integrity %#v", ready.RuntimeIntegrity)
+	}
+	if ready.Network == nil || ready.Network.IPAddress == nil || *ready.Network.IPAddress != "203.0.113.9" || !ready.Network.Anonymity.VPN {
+		t.Fatalf("unexpected network %#v", ready.Network)
+	}
+	if ready.ConnectionFingerprint == nil || ready.Request == nil || ready.Browser == nil || ready.Device == nil {
+		t.Fatalf("expected connection fingerprint, request, browser and device on the ready evaluation")
+	}
+	if embed := ready.Embed; embed == nil || embed.FrameType == "" || embed.HostEnv == "" {
+		t.Fatalf("unexpected embed %#v", ready.Embed)
+	}
+	if len(ready.SignalsFired) == 0 || ready.SignalsFired[0].Signal == "" {
+		t.Fatalf("unexpected signals fired %#v", ready.SignalsFired)
+	}
+
+	pending, err := client.Sessions.Evaluate(context.Background(), "pending", SessionEvaluateParams{})
+	if err != nil {
+		t.Fatalf("evaluate pending: %v", err)
+	}
+	if pending.Status != SessionEvaluationStatusPending || pending.SessionID != "sid_0123456789abcdefghjkmnpqrs" {
+		t.Fatalf("unexpected pending evaluation %#v", pending)
+	}
+	if pending.ClientUserID == nil || *pending.ClientUserID != "user_123" {
+		t.Fatalf("pending evaluation should keep client identifiers, got %#v", pending.ClientUserID)
+	}
+	if pending.Decision != nil || pending.VisitorFingerprint != nil || pending.DeviceCluster != nil ||
+		pending.Attribution != nil || pending.WebBotAuth != nil || pending.RuntimeIntegrity != nil ||
+		pending.Network != nil || pending.ConnectionFingerprint != nil || pending.Request != nil ||
+		pending.Browser != nil || pending.Device != nil || pending.Embed != nil {
+		t.Fatalf("expected null decision fields on the pending evaluation, got %#v", pending)
+	}
+	if len(pending.Highlights) != 0 || len(pending.SignalsFired) != 0 {
+		t.Fatalf("expected empty lists on the pending evaluation, got %#v %#v", pending.Highlights, pending.SignalsFired)
+	}
+}
+
+func TestAnomalySideTreatsMissingReasonsAsEmpty(t *testing.T) {
+	var side AnomalySide
+	if err := json.Unmarshal([]byte(`{"level":"clean","score":0}`), &side); err != nil {
+		t.Fatalf("decode anomaly side: %v", err)
+	}
+	if side.Level != AnomalyLevelClean || len(side.Reasons) != 0 {
+		t.Fatalf("unexpected anomaly side %#v", side)
+	}
+}
+
+func TestEvaluateHTTPTimeout(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured time.Duration
+		timeoutMS  *int
+		want       time.Duration
+	}{
+		{"default wait raises a short client timeout", 5 * time.Second, nil, 10 * time.Second},
+		{"given wait raises a short client timeout", 5 * time.Second, ptr(15000), 20 * time.Second},
+		{"zero wait still adds the margin", 1 * time.Second, ptr(0), 5 * time.Second},
+		{"longer client timeout is kept", 30 * time.Second, ptr(15000), 30 * time.Second},
+		{"equal timeout is kept", 10 * time.Second, nil, 10 * time.Second},
+		{"no client timeout stays unlimited", 0, ptr(15000), 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := evaluateHTTPTimeout(tc.configured, tc.timeoutMS); got != tc.want {
+				t.Fatalf("evaluateHTTPTimeout(%s, %v) = %s, want %s", tc.configured, tc.timeoutMS, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionsEvaluateExtendsOnlyItsOwnHTTPTimeout(t *testing.T) {
+	ready := readFixtureBytes(t, "api/sessions/evaluate-ready.json")
+	detail := readFixtureBytes(t, "api/sessions/detail.json")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		writer.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(request.URL.Path, "/evaluate") {
+			_, _ = writer.Write(ready)
+			return
+		}
+		_, _ = writer.Write(detail)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(
+		WithSecretKey("sk_live_test"),
+		WithBaseURL(server.URL),
+		WithHTTPClient(server.Client()),
+		WithTimeout(50*time.Millisecond),
+	)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	evaluation, err := client.Sessions.Evaluate(context.Background(), "sid_0123456789abcdefghjkmnpqrs", SessionEvaluateParams{TimeoutMS: ptr(0)})
+	if err != nil {
+		t.Fatalf("evaluate should outlast the 50ms client timeout: %v", err)
+	}
+	if evaluation.Status != SessionEvaluationStatusReady {
+		t.Fatalf("unexpected evaluation status %q", evaluation.Status)
+	}
+	if client.httpClient.Timeout != 50*time.Millisecond {
+		t.Fatalf("evaluate changed the shared client timeout to %s", client.httpClient.Timeout)
+	}
+	if _, err := client.Sessions.Get(context.Background(), "sid_0123456789abcdefghjkmnpqrs"); err == nil {
+		t.Fatal("expected Get to keep the 50ms client timeout")
+	}
+}
+
+func TestSessionsEvaluateRateLimitedSurfacesAPIError(t *testing.T) {
+	fixture := readFixtureBytes(t, "errors/rate-limited.json")
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests++
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("Retry-After", "1")
+		writer.WriteHeader(http.StatusTooManyRequests)
+		_, _ = writer.Write(fixture)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(WithSecretKey("sk_live_test"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	_, err = client.Sessions.Evaluate(context.Background(), "sid_0123456789abcdefghjkmnpqrs", SessionEvaluateParams{ClientUserID: "user_123"})
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("expected APIError, got %T (%v)", err, err)
+	}
+	if apiErr.Status != http.StatusTooManyRequests || apiErr.Code != "rate_limit.exceeded" ||
+		apiErr.RequestID != "req_0123456789abcdef0123456789abcdef" {
+		t.Fatalf("unexpected api error %#v", apiErr)
+	}
+	if requests != 1 {
+		t.Fatalf("evaluate should not retry, got %d requests", requests)
 	}
 }
