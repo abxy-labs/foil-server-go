@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 )
 
@@ -134,5 +135,60 @@ func TestVerifyAndParseWebhookEvent(t *testing.T) {
 	invalid.Signature = fixture.InvalidSignature
 	if _, _, err := VerifyAndParseWebhookEvent(invalid); err == nil {
 		t.Fatal("expected invalid signature to be rejected")
+	}
+}
+
+func TestParseWebhookEventKeepsDecisionScores(t *testing.T) {
+	decisionWith := func(scores string) string {
+		return `{"id":"wevt_1","object":"webhook_event","type":"session.result.persisted","created":"2026-04-27T00:00:00.000Z",` +
+			`"data":{"object":"session_result","session":{"id":"sid_0123456789abcdefghjkmnpqrs"},` +
+			`"decision":{"event_id":"evt_1","verdict":"bot","risk_score":97` + scores + `,"evaluated_at":"2026-04-27T00:00:00.000Z"}}}`
+	}
+
+	_, payload, err := ParseWebhookEvent([]byte(decisionWith(
+		`,"automation":{"verdict":"bot","score":97},"anomaly":{"level":"elevated","score":72,"device":{"level":"elevated","score":72},"network":{"level":"notice","score":31}}`,
+	)))
+	if err != nil {
+		t.Fatalf("parse webhook event with scores: %v", err)
+	}
+	decision := payload.(map[string]any)["decision"].(map[string]any)
+	automation, _ := decision["automation"].(map[string]any)
+	if automation["verdict"] != "bot" || automation["score"] != float64(97) {
+		t.Fatalf("unexpected automation %#v", decision["automation"])
+	}
+	anomaly, _ := decision["anomaly"].(map[string]any)
+	network, _ := anomaly["network"].(map[string]any)
+	if anomaly["level"] != "elevated" || anomaly["score"] != float64(72) || network["level"] != "notice" {
+		t.Fatalf("unexpected anomaly %#v", decision["anomaly"])
+	}
+
+	// The payload's decision has the Decision shape, so it decodes into it.
+	encoded, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatalf("encode decision: %v", err)
+	}
+	var typed Decision
+	if err := json.Unmarshal(encoded, &typed); err != nil {
+		t.Fatalf("decode decision: %v", err)
+	}
+	if typed.Automation == nil || typed.Automation.Score != 97 || typed.Anomaly == nil || typed.Anomaly.Network.Score != 31 {
+		t.Fatalf("unexpected typed decision %#v", typed)
+	}
+
+	for name, scores := range map[string]string{
+		"absent": ``,
+		"null":   `,"automation":null,"anomaly":null`,
+	} {
+		_, payload, err := ParseWebhookEvent([]byte(decisionWith(scores)))
+		if err != nil {
+			t.Fatalf("parse webhook event with %s scores: %v", name, err)
+		}
+		decision := payload.(map[string]any)["decision"].(map[string]any)
+		if decision["automation"] != nil || decision["anomaly"] != nil {
+			t.Fatalf("%s: expected no scores, got %#v", name, decision)
+		}
+		if decision["verdict"] != "bot" {
+			t.Fatalf("%s: unexpected decision %#v", name, decision)
+		}
 	}
 }

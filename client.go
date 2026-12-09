@@ -64,6 +64,7 @@ type Client struct {
 	httpClient *http.Client
 	userAgent  string
 
+	Feedback      *FeedbackService
 	Sessions      *SessionsService
 	Fingerprints  *FingerprintsService
 	Organizations *OrganizationsService
@@ -96,6 +97,7 @@ func NewClient(options ...Option) (*Client, error) {
 		httpClient: httpClient,
 		userAgent:  cfg.userAgent,
 	}
+	client.Feedback = &FeedbackService{client: client, Batches: &FeedbackBatchesService{client: client}}
 	client.Sessions = &SessionsService{client: client}
 	client.Fingerprints = &FingerprintsService{client: client}
 	client.Organizations = &OrganizationsService{client: client}
@@ -126,6 +128,10 @@ func (c *Client) buildURL(path string, query map[string]string) (string, error) 
 }
 
 func (c *Client) doJSON(ctx context.Context, method string, path string, query map[string]string, body any, out any) error {
+	return c.doJSONWithHTTPClient(ctx, c.httpClient, method, path, query, body, out)
+}
+
+func (c *Client) doJSONWithHTTPClient(ctx context.Context, httpClient *http.Client, method string, path string, query map[string]string, body any, out any) error {
 	var requestBody io.Reader
 	if body != nil {
 		payload, err := json.Marshal(body)
@@ -158,7 +164,7 @@ func (c *Client) doJSON(ctx context.Context, method string, path string, query m
 		request.Header.Set("Content-Type", "application/json")
 	}
 
-	response, err := c.httpClient.Do(request)
+	response, err := httpClient.Do(request)
 	if err != nil {
 		return err
 	}
@@ -170,7 +176,9 @@ func (c *Client) doJSON(ctx context.Context, method string, path string, query m
 	}
 
 	if response.StatusCode >= 400 {
-		return parseAPIError(response.StatusCode, response.Header.Get("x-request-id"), responseBody, response.Status)
+		apiErr := parseAPIError(response.StatusCode, response.Header.Get("x-request-id"), responseBody, response.Status)
+		apiErr.RetryAfter = parseRetryAfter(response.Header.Get("Retry-After"))
+		return apiErr
 	}
 
 	if out == nil || response.StatusCode == http.StatusNoContent || len(responseBody) == 0 {
@@ -183,7 +191,7 @@ func (c *Client) doJSON(ctx context.Context, method string, path string, query m
 	return nil
 }
 
-func parseAPIError(status int, requestID string, body []byte, fallbackMessage string) error {
+func parseAPIError(status int, requestID string, body []byte, fallbackMessage string) *APIError {
 	payload := map[string]any{}
 	if len(body) > 0 {
 		_ = json.Unmarshal(body, &payload)
@@ -245,6 +253,61 @@ func (s *SessionsService) Get(ctx context.Context, sessionID string) (SessionDet
 		return SessionDetail{}, err
 	}
 	return envelope.Data, nil
+}
+
+// Evaluate returns the session with its decision, waiting on the server up to
+// params.TimeoutMS (default 5000) for it. When the wait ends first, the result
+// has Status SessionEvaluationStatusPending and you can call Evaluate again.
+// Client identifiers in params are saved before the wait starts.
+//
+// The HTTP timeout for this call is extended to at least the server wait plus
+// 10 seconds, so the call does not time out before the server answers. Evaluate
+// does not retry.
+func (s *SessionsService) Evaluate(ctx context.Context, sessionID string, params SessionEvaluateParams) (SessionEvaluation, error) {
+	var envelope resourceEnvelope[SessionEvaluation]
+	err := s.client.doJSONWithHTTPClient(
+		ctx,
+		s.client.httpClientWithTimeout(evaluateHTTPTimeout(s.client.httpClient.Timeout, params.TimeoutMS)),
+		http.MethodPost,
+		"/v1/sessions/"+url.PathEscape(sessionID)+"/evaluate",
+		nil,
+		params,
+		&envelope,
+	)
+	if err != nil {
+		return SessionEvaluation{}, err
+	}
+	return envelope.Data, nil
+}
+
+const (
+	defaultEvaluateTimeoutMS = 5000
+	evaluateTimeoutMargin    = 10 * time.Second
+)
+
+// evaluateHTTPTimeout returns the HTTP timeout for an evaluate call: the
+// configured timeout, raised to the server wait plus a margin when that is
+// longer. A configured timeout of 0 means no timeout and is kept.
+func evaluateHTTPTimeout(configured time.Duration, timeoutMS *int) time.Duration {
+	if configured <= 0 {
+		return configured
+	}
+	waitMS := defaultEvaluateTimeoutMS
+	if timeoutMS != nil {
+		waitMS = *timeoutMS
+	}
+	return max(configured, time.Duration(waitMS)*time.Millisecond+evaluateTimeoutMargin)
+}
+
+// httpClientWithTimeout returns the client's HTTP client, or a shallow copy
+// with a different timeout, without changing the client used by other calls.
+func (c *Client) httpClientWithTimeout(timeout time.Duration) *http.Client {
+	if c.httpClient.Timeout == timeout {
+		return c.httpClient
+	}
+	copied := *c.httpClient
+	copied.Timeout = timeout
+	return &copied
 }
 
 func (s *SessionsService) updateSession(ctx context.Context, sessionID string, body map[string]any) (SessionDetail, error) {

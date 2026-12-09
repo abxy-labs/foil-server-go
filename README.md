@@ -88,6 +88,31 @@ func main() {
 }
 ```
 
+### Evaluate a session
+
+Call `Sessions.Evaluate` from your server after the page or app sends you the Foil session ID. The API waits up to `TimeoutMS` milliseconds (default 5000, at most 15000) for the decision. Set `WaitFor` to `foil.SessionEvaluateWaitForFingerprint` to return as soon as the visitor fingerprint is known instead of waiting for the verdict. Client identifiers you pass are saved before the wait starts.
+
+```go
+timeoutMS := 5000
+evaluation, err := client.Sessions.Evaluate(context.Background(), "sid_0123456789abcdefghjkmnpqrs", foil.SessionEvaluateParams{
+  WaitFor:      foil.SessionEvaluateWaitForVerdict,
+  TimeoutMS:    &timeoutMS,
+  ClientUserID: "user_123",
+})
+if err != nil {
+  log.Fatal(err)
+}
+
+if evaluation.Status == foil.SessionEvaluationStatusPending {
+  // The wait ended before the decision was ready. Call Evaluate again to keep waiting.
+  return
+}
+
+log.Println(evaluation.Decision.Automation.Verdict, evaluation.Decision.Anomaly.Level)
+```
+
+When `Status` is `"pending"`, `Decision` and the other fields that need a decision are `nil`. A ready fingerprint response also has a nil `Decision` when the session has no decision yet. Check `Decision` before reading its scores. The library extends the HTTP timeout for this call to at least `TimeoutMS` plus 10 seconds, so a shorter `WithTimeout` does not end the request before the API answers. `Evaluate` does not retry. A `429` or `503` returns a `*foil.APIError` with that `Status` and, when the API sends one, a `RetryAfter` in seconds.
+
 ### Sealed token verification
 
 ```go
@@ -97,7 +122,16 @@ if !result.OK {
 }
 
 log.Println(result.Data.Decision.Verdict, result.Data.Decision.RiskScore)
+
+if automation := result.Data.Decision.Automation; automation != nil {
+  log.Println(automation.Verdict, automation.Score)
+}
+if anomaly := result.Data.Decision.Anomaly; anomaly != nil {
+  log.Println(anomaly.Level, anomaly.Device.Level, anomaly.Network.Level)
+}
 ```
+
+Every decision can carry an `Automation` score and an `Anomaly` score: the sealed token's `Decision`, a session's `Decision` and `PreviousDecisions`, a listed session's `LatestDecision`, and the decisions in a fingerprint's `Activity.Sessions`. Each is `nil` when Foil stored no score for that decision. The anomaly sides carry `Reasons` only on a session's current `Decision`.
 
 ### Pagination
 
@@ -225,9 +259,31 @@ Signatures older than five minutes are rejected by default. Set `MaxAgeSeconds` 
 _, err := client.Sessions.List(context.Background(), foil.SessionListParams{Limit: 999})
 if apiErr, ok := err.(*foil.APIError); ok {
   log.Println(apiErr.Status, apiErr.Code, apiErr.Message)
+  if apiErr.RetryAfter != nil {
+    log.Printf("retry in %d seconds", *apiErr.RetryAfter)
+  }
 }
 ```
+
+`RetryAfter` holds the `Retry-After` header in seconds, usually on a `429` or `503`. It is `nil` when the response has no such header or its value is not a whole number of seconds.
 
 ## Support
 
 If you need help integrating Foil, start with [usefoil.com/docs](https://usefoil.com/docs).
+
+### Feedback
+
+Use a secret key with `feedback:write` to submit and retract feedback or `feedback:read` to list and retrieve it.
+
+```go
+feedback, err := client.Feedback.Create(ctx, foil.FeedbackItemParams{
+    Target: foil.FeedbackTarget{SessionID: sessionID},
+    Label: &foil.FeedbackLabel{Name: "reviewed"},
+    ExternalID: "review-42",
+})
+if err != nil { return err }
+_, err = client.Feedback.Retract(ctx, feedback.ID)
+return err
+```
+
+Use `client.Feedback.Batches` to create, append to, list, get, or retract a batch. Each create or append accepts up to 10,000 items and 4 MiB. Supply an external ID per item when an append may be retried.

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,72 @@ func TestVerifyFoilTokenBotAttributionFixture(t *testing.T) {
 		if behavior.Confidence < 0 || behavior.Confidence > 100 {
 			t.Fatalf("behavior confidence out of range %#v", behavior)
 		}
+	}
+}
+
+func TestVerifyFoilTokenDecisionScores(t *testing.T) {
+	fixture := loadFixture[struct {
+		Token      string         `json:"token"`
+		SecretKeys []string       `json:"secretKeys"`
+		Payload    map[string]any `json:"payload"`
+	}](t, "sealed-token/vector.v2.bot.json")
+
+	verified, err := VerifyFoilToken(fixture.Token, fixture.SecretKeys[0])
+	if err != nil {
+		t.Fatalf("verify bot token: %v", err)
+	}
+	automation := verified.Decision.Automation
+	if automation == nil || *automation != (AutomationScore{Verdict: "bot", Score: 97}) {
+		t.Fatalf("unexpected automation %#v", automation)
+	}
+	anomaly := verified.Decision.Anomaly
+	if anomaly == nil || anomaly.Level != AnomalyLevelElevated || anomaly.Score != 72 ||
+		anomaly.Device.Level != AnomalyLevelElevated || anomaly.Device.Score != 72 ||
+		anomaly.Network.Level != AnomalyLevelNotice || anomaly.Network.Score != 31 {
+		t.Fatalf("unexpected anomaly %#v", anomaly)
+	}
+	if anomaly.Device.Reasons != nil || anomaly.Network.Reasons != nil {
+		t.Fatalf("token anomaly sides should carry no reasons, got %#v", anomaly)
+	}
+
+	// The typed decision keeps every key of the payload's decision.
+	encoded, err := json.Marshal(verified.Decision)
+	if err != nil {
+		t.Fatalf("encode decision: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode decision: %v", err)
+	}
+	if !reflect.DeepEqual(decoded, fixture.Payload["decision"]) {
+		t.Fatalf("typed decision %#v does not match payload decision %#v", decoded, fixture.Payload["decision"])
+	}
+
+	for _, path := range []string{"sealed-token/vector.v1.json", "sealed-token/vector.v2.json"} {
+		older := loadFixture[struct {
+			Token      string   `json:"token"`
+			SecretKey  string   `json:"secretKey"`
+			SecretKeys []string `json:"secretKeys"`
+		}](t, path)
+		secret := older.SecretKey
+		if secret == "" {
+			secret = older.SecretKeys[0]
+		}
+		verified, err := VerifyFoilToken(older.Token, secret)
+		if err != nil {
+			t.Fatalf("verify %s: %v", path, err)
+		}
+		if verified.Decision.Automation != nil || verified.Decision.Anomaly != nil {
+			t.Fatalf("%s carries no scores, got %#v", path, verified.Decision)
+		}
+	}
+
+	var nullScores Decision
+	if err := json.Unmarshal([]byte(`{"event_id":"evt_1","verdict":"bot","risk_score":97,"automation":null,"anomaly":null,"evaluated_at":"2026-03-24T20:00:00.000Z"}`), &nullScores); err != nil {
+		t.Fatalf("decode decision with null scores: %v", err)
+	}
+	if nullScores.Automation != nil || nullScores.Anomaly != nil {
+		t.Fatalf("null scores should decode as nil, got %#v", nullScores)
 	}
 }
 
