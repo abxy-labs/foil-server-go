@@ -111,7 +111,7 @@ if evaluation.Status == foil.SessionEvaluationStatusPending {
 log.Println(evaluation.Decision.Automation.Verdict, evaluation.Decision.Anomaly.Level)
 ```
 
-When `Status` is `"pending"`, `Decision` and the other fields that need a decision are `nil`. The library extends the HTTP timeout for this call to at least `TimeoutMS` plus 5 seconds, so a shorter `WithTimeout` does not end the request before the API answers. `Evaluate` does not retry. A `429` or `503` returns a `*foil.APIError` with that `Status` and, when the API sends one, a `RetryAfter` in seconds.
+When `Status` is `"pending"`, `Decision` and the other fields that need a decision are `nil`. A ready fingerprint response also has a nil `Decision` when the session has no decision yet. Check `Decision` before reading its scores. The library extends the HTTP timeout for this call to at least `TimeoutMS` plus 10 seconds, so a shorter `WithTimeout` does not end the request before the API answers. `Evaluate` does not retry. A `429` or `503` returns a `*foil.APIError` with that `Status` and, when the API sends one, a `RetryAfter` in seconds.
 
 ### Sealed token verification
 

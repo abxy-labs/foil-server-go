@@ -703,11 +703,11 @@ func TestEvaluateHTTPTimeout(t *testing.T) {
 		timeoutMS  *int
 		want       time.Duration
 	}{
-		{"default wait raises a short client timeout", 5 * time.Second, nil, 10 * time.Second},
-		{"given wait raises a short client timeout", 5 * time.Second, ptr(15000), 20 * time.Second},
-		{"zero wait still adds the margin", 1 * time.Second, ptr(0), 5 * time.Second},
+		{"default wait raises a short client timeout", 5 * time.Second, nil, 15 * time.Second},
+		{"given wait raises a short client timeout", 5 * time.Second, ptr(15000), 25 * time.Second},
+		{"zero wait still adds the margin", 1 * time.Second, ptr(0), 10 * time.Second},
 		{"longer client timeout is kept", 30 * time.Second, ptr(15000), 30 * time.Second},
-		{"equal timeout is kept", 10 * time.Second, nil, 10 * time.Second},
+		{"equal timeout is kept", 15 * time.Second, nil, 15 * time.Second},
 		{"no client timeout stays unlimited", 0, ptr(15000), 0},
 	}
 	for _, tc := range cases {

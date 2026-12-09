@@ -261,7 +261,7 @@ func (s *SessionsService) Get(ctx context.Context, sessionID string) (SessionDet
 // Client identifiers in params are saved before the wait starts.
 //
 // The HTTP timeout for this call is extended to at least the server wait plus
-// 5 seconds, so the call does not time out before the server answers. Evaluate
+// 10 seconds, so the call does not time out before the server answers. Evaluate
 // does not retry.
 func (s *SessionsService) Evaluate(ctx context.Context, sessionID string, params SessionEvaluateParams) (SessionEvaluation, error) {
 	var envelope resourceEnvelope[SessionEvaluation]
@@ -282,7 +282,7 @@ func (s *SessionsService) Evaluate(ctx context.Context, sessionID string, params
 
 const (
 	defaultEvaluateTimeoutMS = 5000
-	evaluateTimeoutMargin    = 5 * time.Second
+	evaluateTimeoutMargin    = 10 * time.Second
 )
 
 // evaluateHTTPTimeout returns the HTTP timeout for an evaluate call: the
