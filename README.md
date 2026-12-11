@@ -84,7 +84,10 @@ func main() {
     log.Fatal(err)
   }
 
-  log.Println(page.Items[0].ID, session.Decision.AutomationStatus, session.Highlights[0].Summary)
+  log.Println(page.Items[0].ID, session.Highlights[0].Summary)
+  if automation := session.Decision.Automation; automation != nil {
+    log.Println(automation.Verdict, automation.Score)
+  }
 }
 ```
 
@@ -121,8 +124,6 @@ if !result.OK {
   log.Fatal(result.Error)
 }
 
-log.Println(result.Data.Decision.Verdict, result.Data.Decision.RiskScore)
-
 if automation := result.Data.Decision.Automation; automation != nil {
   log.Println(automation.Verdict, automation.Score)
 }
@@ -133,11 +134,15 @@ if anomaly := result.Data.Decision.Anomaly; anomaly != nil {
 
 Every decision can carry an `Automation` score and an `Anomaly` score: the sealed token's `Decision`, a session's `Decision` and `PreviousDecisions`, a listed session's `LatestDecision`, and the decisions in a fingerprint's `Activity.Sessions`. Each is `nil` when Foil stored no score for that decision. The anomaly sides carry `Reasons` only on a session's current `Decision`.
 
+The legacy single-score fields are deprecated and are pointers: `Verdict`, `RiskScore` and `Manipulation` on a `Decision`, and `AutomationStatus` and `RiskScore` on a session's `Decision` and `PreviousDecisions`. They are `nil` for organizations that receive only the automation and anomaly scores, which includes every organization created after this change, so a missing risk score never reads as 0. Organizations created before it still receive them. Read `Automation` and `Anomaly` instead.
+
 ### Pagination
 
 ```go
 err := client.Sessions.Iter(context.Background(), foil.SessionListParams{Search: "signup"}, func(session foil.SessionSummary) error {
-  log.Println(session.ID, session.LatestDecision.Verdict)
+  if automation := session.LatestDecision.Automation; automation != nil {
+    log.Println(session.ID, automation.Verdict)
+  }
   return nil
 })
 if err != nil {

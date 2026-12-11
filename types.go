@@ -59,12 +59,28 @@ type Manipulation struct {
 }
 
 type Decision struct {
-	EventID       string        `json:"event_id"`
-	Verdict       string        `json:"verdict"`
-	RiskScore     int           `json:"risk_score"`
-	Phase         *string       `json:"phase,omitempty"`
-	IsProvisional *bool         `json:"is_provisional,omitempty"`
-	Manipulation  *Manipulation `json:"manipulation,omitempty"`
+	EventID string `json:"event_id"`
+	// Verdict is the legacy verdict. It is nil for organizations that receive
+	// only the automation and anomaly scores, which includes every
+	// organization created after split scores became the default. A nil
+	// Verdict is the way to tell such a decision apart; read Automation and
+	// Anomaly instead.
+	//
+	// Deprecated: Read Automation and Anomaly.
+	Verdict *string `json:"verdict,omitempty"`
+	// RiskScore is the legacy risk score from 0 to 100. It is nil, not 0,
+	// whenever Verdict is nil.
+	//
+	// Deprecated: Read Automation and Anomaly.
+	RiskScore     *int    `json:"risk_score,omitempty"`
+	Phase         *string `json:"phase,omitempty"`
+	IsProvisional *bool   `json:"is_provisional,omitempty"`
+	// Manipulation is the legacy manipulation assessment. It is nil when
+	// Foil has none and for organizations that receive only the automation
+	// and anomaly scores; check Verdict to tell the two apart.
+	//
+	// Deprecated: Read Automation and Anomaly.
+	Manipulation *Manipulation `json:"manipulation,omitempty"`
 	// Automation is nil when the response omits it or Foil stored no
 	// automation score for this decision.
 	Automation *AutomationScore `json:"automation,omitempty"`
@@ -76,11 +92,22 @@ type Decision struct {
 }
 
 type SessionDecision struct {
-	EventID          string  `json:"event_id"`
-	AutomationStatus string  `json:"automation_status"`
-	RiskScore        int     `json:"risk_score"`
-	EvaluationPhase  *string `json:"evaluation_phase,omitempty"`
-	DecisionStatus   string  `json:"decision_status"`
+	EventID string `json:"event_id"`
+	// AutomationStatus is the legacy verdict ("automated", "human" or
+	// "uncertain"). It is nil for organizations that receive only the
+	// automation and anomaly scores, which includes every organization
+	// created after split scores became the default. Read Automation and
+	// Anomaly instead.
+	//
+	// Deprecated: Read Automation and Anomaly.
+	AutomationStatus *string `json:"automation_status,omitempty"`
+	// RiskScore is the legacy risk score from 0 to 100. It is nil, not 0,
+	// whenever AutomationStatus is nil.
+	//
+	// Deprecated: Read Automation and Anomaly.
+	RiskScore       *int    `json:"risk_score,omitempty"`
+	EvaluationPhase *string `json:"evaluation_phase,omitempty"`
+	DecisionStatus  string  `json:"decision_status"`
 	// Automation is nil when the response omits it or Foil stored no
 	// automation score for this decision.
 	Automation *AutomationScore `json:"automation,omitempty"`

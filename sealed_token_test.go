@@ -112,7 +112,7 @@ func TestVerifyFoilTokenBotAttributionFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify bot token: %v", err)
 	}
-	if verified.Decision.Verdict != "bot" {
+	if verified.Decision.Verdict == nil || *verified.Decision.Verdict != "bot" {
 		t.Fatalf("unexpected verdict %#v", verified.Decision.Verdict)
 	}
 	// attribution.bot has the session detail shape, so it parses into
@@ -207,6 +207,45 @@ func TestVerifyFoilTokenDecisionScores(t *testing.T) {
 	}
 	if nullScores.Automation != nil || nullScores.Anomaly != nil {
 		t.Fatalf("null scores should decode as nil, got %#v", nullScores)
+	}
+}
+
+func TestVerifyFoilTokenSplitOnlyDecision(t *testing.T) {
+	fixture := loadFixture[struct {
+		Payload map[string]any `json:"payload"`
+	}](t, "sealed-token/vector.v2.bot.json")
+	payload := fixture.Payload
+	decision := payload["decision"].(map[string]any)
+	for _, key := range []string{"verdict", "risk_score", "manipulation"} {
+		delete(decision, key)
+	}
+
+	verified, err := VerifyFoilToken(sealLegacyToken(t, payload, capTestSecret), capTestSecret)
+	if err != nil {
+		t.Fatalf("verify split-only token: %v", err)
+	}
+	if verified.Decision.Verdict != nil || verified.Decision.RiskScore != nil || verified.Decision.Manipulation != nil {
+		t.Fatalf("split-only token decision should have no legacy fields, got %#v", verified.Decision)
+	}
+	if verified.Decision.Automation == nil || *verified.Decision.Automation != (AutomationScore{Verdict: "bot", Score: 97}) {
+		t.Fatalf("unexpected automation %#v", verified.Decision.Automation)
+	}
+	if verified.Decision.Anomaly == nil || verified.Decision.Anomaly.Level != AnomalyLevelElevated || verified.Decision.Anomaly.Network.Score != 31 {
+		t.Fatalf("unexpected anomaly %#v", verified.Decision.Anomaly)
+	}
+
+	// The typed decision encodes back to the payload's decision, with the
+	// legacy keys still absent.
+	encoded, err := json.Marshal(verified.Decision)
+	if err != nil {
+		t.Fatalf("encode decision: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode decision: %v", err)
+	}
+	if !reflect.DeepEqual(decoded, decision) {
+		t.Fatalf("typed decision %#v does not match payload decision %#v", decoded, decision)
 	}
 }
 
