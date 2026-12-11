@@ -122,7 +122,9 @@ func TestOnlySupportedPublicPathsAreExposed(t *testing.T) {
 func TestExpectedSuccessFixturesExist(t *testing.T) {
 	paths := []string{
 		"spec/fixtures/api/sessions/list.json",
+		"spec/fixtures/api/sessions/list-split-only.json",
 		"spec/fixtures/api/sessions/detail.json",
+		"spec/fixtures/api/sessions/detail-split-only.json",
 		"spec/fixtures/api/sessions/evaluate-ready.json",
 		"spec/fixtures/api/sessions/evaluate-pending.json",
 		"spec/fixtures/api/fingerprints/list.json",

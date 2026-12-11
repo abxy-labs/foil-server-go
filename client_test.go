@@ -980,10 +980,160 @@ func TestDecisionScoresAbsentOrNullAreNil(t *testing.T) {
 					t.Fatalf("%s: expected nil scores, got %#v %#v", entry.where, entry.automation, entry.anomaly)
 				}
 			}
-			if surfaces.detail.Decision.RiskScore != 94 || surfaces.list.Items[0].LatestDecision.Verdict != "human" {
+			if !reflect.DeepEqual(surfaces.detail.Decision.RiskScore, ptr(94)) || !reflect.DeepEqual(surfaces.list.Items[0].LatestDecision.Verdict, ptr("human")) {
 				t.Fatalf("existing decision fields changed: %#v %#v", surfaces.detail.Decision, surfaces.list.Items[0].LatestDecision)
 			}
 		})
+	}
+}
+
+func TestSplitOnlyFixturesLeaveLegacyDecisionFieldsNil(t *testing.T) {
+	detail := loadFixture[resourceEnvelope[SessionDetail]](t, "api/sessions/detail-split-only.json").Data
+	decision := detail.Decision
+	if decision.AutomationStatus != nil || decision.RiskScore != nil {
+		t.Fatalf("split-only session decision should have no legacy fields, got %#v", decision)
+	}
+	if decision.Automation == nil || *decision.Automation != (AutomationScore{Verdict: "bot", Score: 94}) {
+		t.Fatalf("unexpected session decision automation %#v", decision.Automation)
+	}
+	if decision.Anomaly == nil || decision.Anomaly.Level != AnomalyLevelElevated || decision.Anomaly.Score != 71 ||
+		decision.Anomaly.Device.Score != 71 || decision.Anomaly.Network.Level != AnomalyLevelClean ||
+		len(decision.Anomaly.Device.Reasons) != 1 || decision.Anomaly.Device.Reasons[0].Key != "tampering" {
+		t.Fatalf("unexpected session decision anomaly %#v", decision.Anomaly)
+	}
+	if len(detail.PreviousDecisions) == 0 {
+		t.Fatal("split-only detail fixture should have a previous decision")
+	}
+	for _, previous := range detail.PreviousDecisions {
+		if previous.AutomationStatus != nil || previous.RiskScore != nil {
+			t.Fatalf("split-only previous decision should have no legacy fields, got %#v", previous)
+		}
+		if previous.Automation == nil || previous.Anomaly == nil {
+			t.Fatalf("split-only previous decision should carry both scores, got %#v", previous)
+		}
+	}
+	if *detail.PreviousDecisions[0].Automation != (AutomationScore{Verdict: "inconclusive", Score: 41}) ||
+		detail.PreviousDecisions[0].Anomaly.Level != AnomalyLevelNotice {
+		t.Fatalf("unexpected previous decision scores %#v", detail.PreviousDecisions[0])
+	}
+
+	list := loadFixture[resourceListEnvelope[SessionSummary]](t, "api/sessions/list-split-only.json").Data
+	if len(list) == 0 {
+		t.Fatal("split-only list fixture should have a session")
+	}
+	for _, item := range list {
+		latest := item.LatestDecision
+		if latest.Verdict != nil || latest.RiskScore != nil || latest.Manipulation != nil {
+			t.Fatalf("split-only latest decision should have no legacy fields, got %#v", latest)
+		}
+		if latest.Automation == nil || latest.Anomaly == nil {
+			t.Fatalf("split-only latest decision should carry both scores, got %#v", latest)
+		}
+	}
+	if *list[0].LatestDecision.Automation != (AutomationScore{Verdict: "human", Score: 9}) ||
+		list[0].LatestDecision.Anomaly.Level != AnomalyLevelClean || list[0].LatestDecision.Anomaly.Network.Score != 2 {
+		t.Fatalf("unexpected latest decision scores %#v", list[0].LatestDecision)
+	}
+
+	// The legacy fixtures still decode the legacy fields.
+	legacyDetail := loadFixture[resourceEnvelope[SessionDetail]](t, "api/sessions/detail.json").Data
+	if !reflect.DeepEqual(legacyDetail.Decision.AutomationStatus, ptr("automated")) || !reflect.DeepEqual(legacyDetail.Decision.RiskScore, ptr(94)) {
+		t.Fatalf("unexpected legacy session decision %#v", legacyDetail.Decision)
+	}
+	if !reflect.DeepEqual(legacyDetail.PreviousDecisions[0].AutomationStatus, ptr("uncertain")) || !reflect.DeepEqual(legacyDetail.PreviousDecisions[0].RiskScore, ptr(41)) {
+		t.Fatalf("unexpected legacy previous decision %#v", legacyDetail.PreviousDecisions[0])
+	}
+	legacyList := loadFixture[resourceListEnvelope[SessionSummary]](t, "api/sessions/list.json").Data
+	if legacyList[0].LatestDecision.Verdict == nil || legacyList[0].LatestDecision.RiskScore == nil || legacyList[0].LatestDecision.Manipulation == nil {
+		t.Fatalf("unexpected legacy latest decision %#v", legacyList[0].LatestDecision)
+	}
+}
+
+func TestSplitOnlyDecisionsOnEverySurface(t *testing.T) {
+	splitOnly := func(decision any, anomaly map[string]any) {
+		fields := decision.(map[string]any)
+		for _, key := range []string{"verdict", "risk_score", "manipulation", "automation_status"} {
+			delete(fields, key)
+		}
+		setDecisionScores(fields, automationScoreJSON(), anomaly)
+	}
+	client := serveDecisionFixtures(t, func(detail, list, fingerprint map[string]any) {
+		detailData := detail["data"].(map[string]any)
+		splitOnly(detailData["decision"], anomalyScoreJSON(true))
+		for _, previous := range detailData["previous_decisions"].([]any) {
+			splitOnly(previous, anomalyScoreJSON(false))
+		}
+		for _, item := range list["data"].([]any) {
+			splitOnly(item.(map[string]any)["latest_decision"], anomalyScoreJSON(false))
+		}
+		activity := fingerprint["data"].(map[string]any)["activity"].(map[string]any)
+		for _, session := range activity["sessions"].([]any) {
+			splitOnly(session.(map[string]any)["decision"], anomalyScoreJSON(false))
+		}
+	})
+	surfaces := fetchDecisionSurfaces(t, client)
+
+	sessionDecisions := append([]SessionDecision{surfaces.detail.Decision}, surfaces.detail.PreviousDecisions...)
+	for _, decision := range sessionDecisions {
+		if decision.AutomationStatus != nil || decision.RiskScore != nil {
+			t.Fatalf("session decision should have no legacy fields, got %#v", decision)
+		}
+		assertAutomationScore(t, "session decision", decision.Automation)
+	}
+	assertAnomalyScore(t, "session detail decision", surfaces.detail.Decision.Anomaly, true)
+	decisions := []Decision{}
+	for _, item := range surfaces.list.Items {
+		decisions = append(decisions, item.LatestDecision)
+	}
+	for _, session := range surfaces.fingerprint.Activity.Sessions {
+		decisions = append(decisions, session.Decision)
+	}
+	for _, decision := range decisions {
+		if decision.Verdict != nil || decision.RiskScore != nil || decision.Manipulation != nil {
+			t.Fatalf("decision should have no legacy fields, got %#v", decision)
+		}
+		assertAutomationScore(t, "decision", decision.Automation)
+		assertAnomalyScore(t, "decision", decision.Anomaly, false)
+	}
+}
+
+func TestLegacyDecisionFieldsKeepZero(t *testing.T) {
+	var decision Decision
+	if err := json.Unmarshal([]byte(`{"event_id":"evt_1","verdict":"human","risk_score":0,"evaluated_at":"2026-03-24T20:00:00.000Z"}`), &decision); err != nil {
+		t.Fatalf("decode decision: %v", err)
+	}
+	if !reflect.DeepEqual(decision.Verdict, ptr("human")) || !reflect.DeepEqual(decision.RiskScore, ptr(0)) {
+		t.Fatalf("a risk score of 0 should decode as a pointer to 0, got %#v", decision)
+	}
+	encoded, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatalf("encode decision: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"risk_score":0`) || !strings.Contains(string(encoded), `"verdict":"human"`) {
+		t.Fatalf("encoded decision lost the legacy fields: %s", encoded)
+	}
+
+	var sessionDecision SessionDecision
+	if err := json.Unmarshal([]byte(`{"event_id":"evt_1","automation_status":"human","risk_score":0,"decision_status":"final","evaluated_at":"2026-03-24T20:00:00.000Z"}`), &sessionDecision); err != nil {
+		t.Fatalf("decode session decision: %v", err)
+	}
+	if !reflect.DeepEqual(sessionDecision.AutomationStatus, ptr("human")) || !reflect.DeepEqual(sessionDecision.RiskScore, ptr(0)) {
+		t.Fatalf("a risk score of 0 should decode as a pointer to 0, got %#v", sessionDecision)
+	}
+
+	// Absent legacy fields stay absent when a decision is encoded again.
+	encoded, err = json.Marshal(Decision{EventID: "evt_1", EvaluatedAt: "2026-03-24T20:00:00.000Z"})
+	if err != nil {
+		t.Fatalf("encode decision: %v", err)
+	}
+	encodedSession, err := json.Marshal(SessionDecision{EventID: "evt_1", DecisionStatus: "final", EvaluatedAt: "2026-03-24T20:00:00.000Z"})
+	if err != nil {
+		t.Fatalf("encode session decision: %v", err)
+	}
+	for _, key := range []string{`"verdict"`, `"risk_score"`, `"manipulation"`, `"automation_status"`} {
+		if strings.Contains(string(encoded), key) || strings.Contains(string(encodedSession), key) {
+			t.Fatalf("nil legacy field %s should be omitted: %s %s", key, encoded, encodedSession)
+		}
 	}
 }
 

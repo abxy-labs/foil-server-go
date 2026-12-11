@@ -192,3 +192,39 @@ func TestParseWebhookEventKeepsDecisionScores(t *testing.T) {
 		}
 	}
 }
+
+func TestParseWebhookEventSplitOnlyDecision(t *testing.T) {
+	body := `{"id":"wevt_1","object":"webhook_event","type":"session.result.persisted","created":"2026-04-27T00:00:00.000Z",` +
+		`"data":{"object":"session_result","session":{"id":"sid_0123456789abcdefghjkmnpqrs"},` +
+		`"decision":{"event_id":"evt_1","automation":{"verdict":"bot","score":97},` +
+		`"anomaly":{"level":"elevated","score":72,"device":{"level":"elevated","score":72},"network":{"level":"notice","score":31}},` +
+		`"evaluated_at":"2026-04-27T00:00:00.000Z"}}}`
+	_, payload, err := ParseWebhookEvent([]byte(body))
+	if err != nil {
+		t.Fatalf("parse split-only webhook event: %v", err)
+	}
+	decision := payload.(map[string]any)["decision"].(map[string]any)
+	for _, key := range []string{"verdict", "risk_score", "score", "manipulation"} {
+		if _, ok := decision[key]; ok {
+			t.Fatalf("split-only decision should not carry %s, got %#v", key, decision)
+		}
+	}
+	if decision["automation"] == nil || decision["anomaly"] == nil {
+		t.Fatalf("split-only decision should carry both scores, got %#v", decision)
+	}
+
+	encoded, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatalf("encode decision: %v", err)
+	}
+	var typed Decision
+	if err := json.Unmarshal(encoded, &typed); err != nil {
+		t.Fatalf("decode decision: %v", err)
+	}
+	if typed.Verdict != nil || typed.RiskScore != nil || typed.Manipulation != nil {
+		t.Fatalf("split-only typed decision should have no legacy fields, got %#v", typed)
+	}
+	if typed.Automation == nil || typed.Automation.Score != 97 || typed.Anomaly == nil || typed.Anomaly.Network.Score != 31 {
+		t.Fatalf("unexpected typed decision %#v", typed)
+	}
+}
