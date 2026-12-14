@@ -93,7 +93,7 @@ func main() {
 
 ### Evaluate a session
 
-Call `Sessions.Evaluate` from your server after the page or app sends you the Foil session ID. The API waits up to `TimeoutMS` milliseconds (default 5000, at most 15000) for the decision. Set `WaitFor` to `foil.SessionEvaluateWaitForFingerprint` to return as soon as the visitor fingerprint is known instead of waiting for the verdict. Client identifiers you pass are saved before the wait starts.
+Call `Sessions.Evaluate` from your server after the page or app sends you the Foil session ID. The API waits up to `TimeoutMS` milliseconds (default 5000, at most 15000) for the decision. Set `WaitFor` to `foil.SessionEvaluateWaitForFingerprint` to return as soon as the visitor fingerprint is known instead of waiting for the decision. Client identifiers you pass are saved before the wait starts.
 
 ```go
 timeoutMS := 5000
@@ -132,9 +132,7 @@ if anomaly := result.Data.Decision.Anomaly; anomaly != nil {
 }
 ```
 
-Every decision can carry an `Automation` score and an `Anomaly` score: the sealed token's `Decision`, a session's `Decision` and `PreviousDecisions`, a listed session's `LatestDecision`, and the decisions in a fingerprint's `Activity.Sessions`. Each is `nil` when Foil stored no score for that decision. The anomaly sides carry `Reasons` only on a session's current `Decision`.
-
-The legacy single-score fields are deprecated and are pointers: `Verdict`, `RiskScore` and `Manipulation` on a `Decision`, and `AutomationStatus` and `RiskScore` on a session's `Decision` and `PreviousDecisions`. They are `nil` for organizations that receive only the automation and anomaly scores, which includes every organization created after this change, so a missing risk score never reads as 0. Organizations created before it still receive them. Read `Automation` and `Anomaly` instead.
+Every decision carries two scores. `Automation` says whether a person or automation drove the session, with a `Verdict` of `"human"`, `"bot"` or `"inconclusive"` and a `Score` from 0 to 100. `Anomaly` says how unusual the device and network look, with a `Level` of `"clean"`, `"notice"`, `"elevated"` or `"high_risk"`, a `Score`, and a `Device` and `Network` side. You find them on the sealed token's `Decision`, a session's `Decision` and `PreviousDecisions`, a listed session's `LatestDecision`, and the decisions in a fingerprint's `Activity.Sessions`. Each is `nil` when Foil has no score for that decision. The anomaly sides carry `Reasons` only on a session's current `Decision`. The `Verdict` filter in `SessionListParams` matches the automation verdict.
 
 ### Pagination
 
