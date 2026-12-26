@@ -1208,3 +1208,35 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingSessionData(t *testing.T) {
+	for _, body := range []string{"", "null", "{}", "{\"data\":null}"} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+			defer server.Close()
+			client, err := NewClient(WithBaseURL(server.URL), WithSecretKey("test"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Sessions.Get(context.Background(), "sid_example"); err == nil {
+				t.Fatal("missing data accepted")
+			}
+		})
+	}
+}
+func TestNegativePageLimitIsSentForValidation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "-1" {
+			t.Errorf("unexpected query %q", r.URL.RawQuery)
+		}
+		w.WriteHeader(422)
+	}))
+	defer server.Close()
+	client, err := NewClient(WithBaseURL(server.URL), WithSecretKey("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Sessions.List(context.Background(), SessionListParams{Limit: -1}); err == nil {
+		t.Fatal("expected validation error")
+	}
+}
