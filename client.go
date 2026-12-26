@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -247,12 +248,15 @@ func (s *SessionsService) List(ctx context.Context, params SessionListParams) (L
 }
 
 func (s *SessionsService) Get(ctx context.Context, sessionID string) (SessionDetail, error) {
-	var envelope resourceEnvelope[SessionDetail]
+	var envelope resourceEnvelope[*SessionDetail]
 	err := s.client.doJSON(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(sessionID), nil, nil, &envelope)
 	if err != nil {
 		return SessionDetail{}, err
 	}
-	return envelope.Data, nil
+	if envelope.Data == nil {
+		return SessionDetail{}, wrapInvalidJSONError(errors.New("missing session data"))
+	}
+	return *envelope.Data, nil
 }
 
 // Evaluate returns the session with its decision, waiting on the server up to
@@ -513,7 +517,7 @@ func (s *APIKeysService) Rotate(ctx context.Context, organizationID string, keyI
 }
 
 func intToString(value int) string {
-	if value <= 0 {
+	if value == 0 {
 		return ""
 	}
 	return strconv.Itoa(value)
