@@ -104,11 +104,14 @@ type SessionHighlightEvidence struct {
 }
 
 type SessionHighlight struct {
-	Key        string                     `json:"key"`
-	Effect     string                     `json:"effect"`
-	Importance string                     `json:"importance"`
-	Summary    string                     `json:"summary"`
-	Evidence   []SessionHighlightEvidence `json:"evidence,omitempty"`
+	Key        string `json:"key"`
+	Effect     string `json:"effect"`
+	Importance string `json:"importance"`
+	Summary    string `json:"summary"`
+	// Detail is a second line that explains Summary, or nil when there is nothing to add.
+	Detail *string `json:"detail"`
+	// Evidence lists the signals the finding rests on. It is empty when it rests on none.
+	Evidence []SessionHighlightEvidence `json:"evidence,omitempty"`
 }
 
 type SessionAttributionLabel struct {
