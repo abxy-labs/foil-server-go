@@ -1,5 +1,7 @@
 package foil
 
+import "encoding/json"
+
 type ListResult[T any] struct {
 	Items      []T
 	Limit      int
@@ -856,6 +858,7 @@ type Organization struct {
 }
 
 type APIKey struct {
+	ClientTarget   *string  `json:"client_target,omitempty"`
 	Object         string   `json:"object"`
 	ID             string   `json:"id"`
 	Type           string   `json:"type"`
@@ -967,6 +970,7 @@ type UpdateOrganizationParams struct {
 }
 
 type CreateAPIKeyParams struct {
+	ClientTarget   string   `json:"client_target,omitempty"`
 	Name           string   `json:"name,omitempty"`
 	Type           string   `json:"type,omitempty"`
 	Environment    string   `json:"environment,omitempty"`
@@ -978,4 +982,18 @@ type UpdateAPIKeyParams struct {
 	Name           string   `json:"name,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
+}
+
+// MarshalJSON distinguishes leaving origins unchanged (nil) from explicitly
+// clearing them (an empty slice). Keep the public slice field source-compatible.
+func (p UpdateAPIKeyParams) MarshalJSON() ([]byte, error) {
+	type params UpdateAPIKeyParams
+	var origins *[]string
+	if p.AllowedOrigins != nil {
+		origins = &p.AllowedOrigins
+	}
+	return json.Marshal(struct {
+		params
+		AllowedOrigins *[]string `json:"allowed_origins,omitempty"`
+	}{params(p), origins})
 }
