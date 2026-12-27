@@ -646,7 +646,7 @@ func TestSessionsEvaluateParsesReadyAndPendingFixtures(t *testing.T) {
 		ready.WebBotAuth.Status == nil || *ready.WebBotAuth.Status != WebBotAuthStatusVerified {
 		t.Fatalf("unexpected attribution or web bot auth %#v %#v", ready.Attribution, ready.WebBotAuth)
 	}
-	if len(ready.Highlights) == 0 || ready.Highlights[0].Key != "browser_automation" {
+	if len(ready.Highlights) == 0 || ready.Highlights[0].Key != "summary" || ready.Highlights[1].Detail == nil {
 		t.Fatalf("unexpected highlights %#v", ready.Highlights)
 	}
 	if ready.RuntimeIntegrity == nil || ready.RuntimeIntegrity.Tampering != "high_risk" {
