@@ -1,4 +1,4 @@
-package audit_test
+package foil_test
 
 import (
 	"context"
