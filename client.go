@@ -498,6 +498,16 @@ func (s *APIKeysService) Update(ctx context.Context, organizationID string, keyI
 	return envelope.Data, nil
 }
 
+// ClearExpiresAt removes a secret key's expiry.
+func (s *APIKeysService) ClearExpiresAt(ctx context.Context, organizationID string, keyID string) (APIKey, error) {
+	var envelope resourceEnvelope[APIKey]
+	err := s.client.doJSON(ctx, http.MethodPatch, "/v1/organizations/"+url.PathEscape(organizationID)+"/api-keys/"+url.PathEscape(keyID), nil, map[string]any{"expires_at": nil}, &envelope)
+	if err != nil {
+		return APIKey{}, err
+	}
+	return envelope.Data, nil
+}
+
 func (s *APIKeysService) Revoke(ctx context.Context, organizationID string, keyID string) (APIKey, error) {
 	var envelope resourceEnvelope[APIKey]
 	err := s.client.doJSON(ctx, http.MethodDelete, "/v1/organizations/"+url.PathEscape(organizationID)+"/api-keys/"+url.PathEscape(keyID), nil, nil, &envelope)

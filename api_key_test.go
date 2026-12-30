@@ -65,3 +65,61 @@ func TestNativeTarget(t *testing.T) {
 		t.Errorf("round trip kept type %v, client_target %v", fields["type"], fields["client_target"])
 	}
 }
+
+func TestSecretKeyLimits(t *testing.T) {
+	transport := new(recorder)
+	client, err := foil.NewClient(foil.WithSecretKey("test-fixture"), foil.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, ctx := client.Organizations.APIKeys, context.Background()
+	ips, expiry := []string{"203.0.113.0/24"}, "2027-06-30T00:00:00Z"
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{"create", func() error {
+			_, err := keys.Create(ctx, "org", foil.CreateAPIKeyParams{Name: "Backend", AllowedIPs: ips, ExpiresAt: expiry})
+			return err
+		}, `{"allowed_ips":["203.0.113.0/24"],"expires_at":"2027-06-30T00:00:00Z","name":"Backend"}`},
+		{"update", func() error {
+			_, err := keys.Update(ctx, "org", "key", foil.UpdateAPIKeyParams{AllowedIPs: ips, ExpiresAt: expiry})
+			return err
+		}, `{"allowed_ips":["203.0.113.0/24"],"expires_at":"2027-06-30T00:00:00Z"}`},
+		{"unchanged", func() error {
+			_, err := keys.Update(ctx, "org", "key", foil.UpdateAPIKeyParams{Name: "edited"})
+			return err
+		}, `{"name":"edited"}`},
+		{"clear IPs", func() error {
+			_, err := keys.Update(ctx, "org", "key", foil.UpdateAPIKeyParams{AllowedIPs: []string{}})
+			return err
+		}, `{"allowed_ips":[]}`},
+		{"clear expiry", func() error {
+			_, err := keys.ClearExpiresAt(ctx, "org", "key")
+			return err
+		}, `{"expires_at":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport.body = nil
+			if err := tc.call(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(transport.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("want %s got %s", tc.want, got)
+			}
+		})
+	}
+
+	var key foil.APIKey
+	if err := json.Unmarshal([]byte(`{"allowed_ips":["203.0.113.0/24"],"expires_at":"2027-06-30T00:00:00Z"}`), &key); err != nil {
+		t.Fatal(err)
+	}
+	if len(key.AllowedIPs) != 1 || key.ExpiresAt == nil || *key.ExpiresAt != expiry {
+		t.Errorf("read limits %v, %v", key.AllowedIPs, key.ExpiresAt)
+	}
+}
