@@ -183,8 +183,27 @@ _, _ = organization, updated
 created, err := client.Organizations.APIKeys.Create(
   context.Background(),
   "org_0123456789abcdefghjkmnpqrs",
-  foil.CreateAPIKeyParams{Name: "Production", Type: "secret", Environment: "live"},
+  foil.CreateAPIKeyParams{
+    Name:        "Production",
+    Type:        "secret",
+    Environment: "live",
+    Scopes:      []string{"sessions:list", "sessions:read"},
+    AllowedIPs:  []string{"203.0.113.0/24"},
+    ExpiresAt:   "2027-06-30T00:00:00Z",
+  },
 )
+if err != nil {
+  log.Fatal(err)
+}
+
+// Remove the limits: the key works from any address and doesn't expire.
+_, err = client.Organizations.APIKeys.Update(context.Background(), "org_0123456789abcdefghjkmnpqrs", created.ID, foil.UpdateAPIKeyParams{
+  AllowedIPs: []string{},
+})
+if err != nil {
+  log.Fatal(err)
+}
+_, err = client.Organizations.APIKeys.ClearExpiresAt(context.Background(), "org_0123456789abcdefghjkmnpqrs", created.ID)
 if err != nil {
   log.Fatal(err)
 }

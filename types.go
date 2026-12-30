@@ -878,6 +878,12 @@ type APIKey struct {
 	RotatedAt      *string  `json:"rotated_at,omitempty"`
 	RevokedAt      *string  `json:"revoked_at,omitempty"`
 	GraceExpiresAt *string  `json:"grace_expires_at,omitempty"`
+	// AllowedIPs lists the IP addresses and CIDR ranges a secret key works
+	// from. It is nil when the key works from any address.
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// ExpiresAt is when a secret key stops working. It is nil when the key
+	// doesn't expire.
+	ExpiresAt *string `json:"expires_at,omitempty"`
 }
 
 type IssuedAPIKey struct {
@@ -979,24 +985,42 @@ type CreateAPIKeyParams struct {
 	Environment    string   `json:"environment,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
+	// AllowedIPs limits a secret key to up to 100 IP addresses or CIDR ranges.
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// ExpiresAt is when a secret key stops working, as a future RFC 3339 time
+	// with a time zone.
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 type UpdateAPIKeyParams struct {
 	Name           string   `json:"name,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 	Scopes         []string `json:"scopes,omitempty"`
+	// AllowedIPs limits a secret key to up to 100 IP addresses or CIDR ranges.
+	// Nil leaves the list unchanged, and an empty slice lets the key work from
+	// any address.
+	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// ExpiresAt is when a secret key stops working, as a future RFC 3339 time
+	// with a time zone. Empty leaves it unchanged; use
+	// APIKeysService.ClearExpiresAt to remove it.
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
-// MarshalJSON distinguishes leaving origins unchanged (nil) from explicitly
-// clearing them (an empty slice). Keep the public slice field source-compatible.
+// MarshalJSON distinguishes leaving origins or IPs unchanged (nil) from
+// explicitly clearing them (an empty slice). Keep the public slice fields
+// source-compatible.
 func (p UpdateAPIKeyParams) MarshalJSON() ([]byte, error) {
 	type params UpdateAPIKeyParams
-	var origins *[]string
+	var origins, ips *[]string
 	if p.AllowedOrigins != nil {
 		origins = &p.AllowedOrigins
+	}
+	if p.AllowedIPs != nil {
+		ips = &p.AllowedIPs
 	}
 	return json.Marshal(struct {
 		params
 		AllowedOrigins *[]string `json:"allowed_origins,omitempty"`
-	}{params(p), origins})
+		AllowedIPs     *[]string `json:"allowed_ips,omitempty"`
+	}{params(p), origins, ips})
 }
